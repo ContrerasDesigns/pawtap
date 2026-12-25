@@ -49,9 +49,13 @@
       .flag-svg { width: 22px; height: 15px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(0,0,0,0.14); flex-shrink: 0; display: inline-block; vertical-align: middle; }
       .globe-svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--primary-blue); }
 
-      /* Mobile-Friendly Photo Upload & Preview */
+      /* Mobile-Friendly Photo Upload, Preview & HEIF Status Pill */
       .photo-upload-area { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-bottom: 10px; }
       .photo-preview { width: 150px; height: 150px; border-radius: 50%; object-fit: cover; border: 4px solid var(--primary-blue); box-shadow: 0 4px 12px rgba(0,0,0,0.12); display: none; background-color: #f4f7f6; }
+      .photo-status-pill { display: none; align-items: center; justify-content: center; gap: 8px; padding: 10px 16px; border-radius: 999px; font-size: 0.94rem; font-weight: 700; line-height: 1.3; max-width: 100%; box-sizing: border-box; }
+      .photo-status-pill.loading { background-color: #eef5ff; color: var(--primary-dark); border: 1px solid #c5dcff; }
+      .photo-status-pill.ready { background-color: #eafaf1; color: #155724; border: 1px solid #28a745; }
+      .mini-spinner { width: 15px; height: 15px; border: 2.5px solid #cfe2ff; border-top-color: var(--primary-blue); border-radius: 50%; animation: spin 0.9s linear infinite; flex-shrink: 0; display: inline-block; }
       .photo-upload-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 16px 20px; background-color: #eef5ff; color: var(--primary-dark); border: 2px dashed var(--primary-blue); border-radius: 10px; font-size: 1.08rem; font-weight: 700; cursor: pointer; box-sizing: border-box; transition: background-color 0.2s, transform 0.1s; }
       .photo-upload-btn:hover { background-color: #dcebff; }
       .photo-upload-btn:active { transform: scale(0.98); }
@@ -211,6 +215,7 @@
           <p class="step-hint" data-i18n="step2Hint">Upload a photo of an animal of your choice for shoppers to see on the demo profile.</p>
           <div class="photo-upload-area">
             <img id="photoPreview" class="photo-preview" alt="Selected Pet Photo Preview">
+            <div id="photoStatusPill" class="photo-status-pill" aria-live="polite"></div>
             <input type="file" id="photoFile" accept="image/*" required style="display:none;" onchange="handlePhotoSelect(event)">
             <label for="photoFile" id="photoUploadBtn" class="photo-upload-btn">
               <span aria-hidden="true">🖼️</span>
@@ -398,6 +403,12 @@
       let selectedLang = 'en';
       const termsCache = {}; // Caches fetched .txt agreements by language code
 
+      // Photo preview state (supports instant ObjectURL preview + lazy HEIF/HEIC conversion + fallback pill)
+      let currentPreviewObjectUrl = null;
+      let photoSelectionSeq = 0;
+      let photoPreviewState = 'none'; // 'none' | 'loading' | 'loaded' | 'fallback'
+      let heic2anyLoadPromise = null;
+
       // Self-contained inline SVG flags (render identically on iOS, Android, macOS, and Windows)
       const FLAG_SVGS = {
         en: '<svg class="flag-svg" viewBox="0 0 28 20" xmlns="http://www.w3.org/2000/svg"><rect width="28" height="20" fill="#fff"/><g fill="#B22234"><rect y="0" width="28" height="1.54"/><rect y="3.08" width="28" height="1.54"/><rect y="6.15" width="28" height="1.54"/><rect y="9.23" width="28" height="1.54"/><rect y="12.31" width="28" height="1.54"/><rect y="15.38" width="28" height="1.54"/><rect y="18.46" width="28" height="1.54"/></g><rect width="12.5" height="10.77" fill="#3C3B6E"/><g fill="#fff"><circle cx="2.2" cy="2" r="0.65"/><circle cx="5.1" cy="2" r="0.65"/><circle cx="8" cy="2" r="0.65"/><circle cx="10.6" cy="2" r="0.65"/><circle cx="3.6" cy="4.2" r="0.65"/><circle cx="6.5" cy="4.2" r="0.65"/><circle cx="9.3" cy="4.2" r="0.65"/><circle cx="2.2" cy="6.4" r="0.65"/><circle cx="5.1" cy="6.4" r="0.65"/><circle cx="8" cy="6.4" r="0.65"/><circle cx="10.6" cy="6.4" r="0.65"/><circle cx="3.6" cy="8.6" r="0.65"/><circle cx="6.5" cy="8.6" r="0.65"/><circle cx="9.3" cy="8.6" r="0.65"/></g></svg>',
@@ -451,6 +462,8 @@
           step2Hint: 'Upload a photo of an animal of your choice for shoppers to see on the demo profile.',
           uploadPhotoBtn: 'Choose a Photo',
           changePhotoBtn: 'Change Photo',
+          photoLoadingPreview: 'Loading preview...',
+          photoReadyFallback: 'Photo selected and ready to upload',
           stepAddressTitle: 'Store Address',
           stepAddressHint: 'Enter your store address. Shoppers will see this in the address spot on the demo profile.',
           stepAddressPlaceholder: 'Start typing your store address...',
@@ -512,6 +525,8 @@
           step2Hint: 'Suba una foto del animal de su elección para que los clientes la vean en el perfil de demostración.',
           uploadPhotoBtn: 'Elegir una foto',
           changePhotoBtn: 'Cambiar foto',
+          photoLoadingPreview: 'Cargando vista previa...',
+          photoReadyFallback: 'Foto seleccionada y lista para subir',
           stepAddressTitle: 'Dirección de la tienda',
           stepAddressHint: 'Ingrese la dirección de su tienda. Los clientes la verán en el espacio de dirección del perfil de demostración.',
           stepAddressPlaceholder: 'Empiece a escribir la dirección de su tienda...',
@@ -572,6 +587,8 @@
           step2Hint: '上传一张您选择的动物照片，供顾客在演示档案中查看。',
           uploadPhotoBtn: '选择照片',
           changePhotoBtn: '更换照片',
+          photoLoadingPreview: '正在加载预览...',
+          photoReadyFallback: '已选择照片，准备上传',
           stepAddressTitle: '门店地址',
           stepAddressHint: '请输入您的门店地址。顾客将在演示档案的地址栏中看到此信息。',
           stepAddressPlaceholder: '请输入您的门店地址...',
@@ -632,6 +649,8 @@
           step2Hint: '上傳一張您選擇的動物照片，供顧客在示範檔案中查看。',
           uploadPhotoBtn: '選擇照片',
           changePhotoBtn: '更換照片',
+          photoLoadingPreview: '正在載入預覽...',
+          photoReadyFallback: '已選擇照片，準備上傳',
           stepAddressTitle: '門市地址',
           stepAddressHint: '請輸入您的門市地址。顧客將在示範檔案的地址欄中看到此資訊。',
           stepAddressPlaceholder: '請輸入您的門市地址...',
@@ -692,6 +711,8 @@
           step2Hint: 'Tải lên ảnh một con vật bạn chọn để khách hàng xem trên hồ sơ dùng thử.',
           uploadPhotoBtn: 'Chọn ảnh',
           changePhotoBtn: 'Đổi ảnh',
+          photoLoadingPreview: 'Đang tải bản xem trước...',
+          photoReadyFallback: 'Đã chọn ảnh và sẵn sàng tải lên',
           stepAddressTitle: 'Địa chỉ cửa hàng',
           stepAddressHint: 'Nhập địa chỉ cửa hàng của bạn. Khách hàng sẽ thấy địa chỉ này trên hồ sơ dùng thử.',
           stepAddressPlaceholder: 'Bắt đầu nhập địa chỉ cửa hàng...',
@@ -752,6 +773,8 @@
           step2Hint: 'ارفع صورة لحيوان من اختيارك ليراها المتسوقون في الملف التجريبي.',
           uploadPhotoBtn: 'اختر صورة',
           changePhotoBtn: 'تغيير الصورة',
+          photoLoadingPreview: 'جارٍ تحميل المعاينة...',
+          photoReadyFallback: 'تم اختيار الصورة وهي جاهزة للرفع',
           stepAddressTitle: 'عنوان المتجر',
           stepAddressHint: 'أدخل عنوان متجرك. سيظهر هذا العنوان للمتسوقين في خانة العنوان بالملف التجريبي.',
           stepAddressPlaceholder: 'ابدأ بكتابة عنوان متجرك...',
@@ -812,6 +835,8 @@
           step2Hint: 'Téléchargez une photo de l’animal de votre choix pour le profil de démonstration.',
           uploadPhotoBtn: 'Choisir une photo',
           changePhotoBtn: 'Changer la photo',
+          photoLoadingPreview: 'Chargement de l’aperçu...',
+          photoReadyFallback: 'Photo sélectionnée et prête à être envoyée',
           stepAddressTitle: 'Adresse du magasin',
           stepAddressHint: 'Entrez l’adresse de votre magasin. Les clients la verront dans la section adresse du profil de démonstration.',
           stepAddressPlaceholder: 'Commencez à taper l’adresse de votre magasin...',
@@ -872,6 +897,8 @@
           step2Hint: 'デモプロフィールに表示するお好みの動物の写真をアップロードしてください。',
           uploadPhotoBtn: '写真を選ぶ',
           changePhotoBtn: '写真を変更する',
+          photoLoadingPreview: 'プレビューを読み込み中...',
+          photoReadyFallback: '写真を選択しました（アップロード準備完了）',
           stepAddressTitle: '店舗の住所',
           stepAddressHint: '店舗の住所を入力してください。デモプロフィールの住所欄に表示されます。',
           stepAddressPlaceholder: '店舗の住所を入力し始めてください...',
@@ -932,6 +959,8 @@
           step2Hint: 'Загрузите фото выбранного животного, которое покупатели увидят в демо-профиле.',
           uploadPhotoBtn: 'Выбрать фото',
           changePhotoBtn: 'Изменить фото',
+          photoLoadingPreview: 'Загрузка предпросмотра...',
+          photoReadyFallback: 'Фото выбрано и готово к загрузке',
           stepAddressTitle: 'Адрес магазина',
           stepAddressHint: 'Введите адрес вашего магазина. Покупатели увидят его в поле адреса в демо-профиле.',
           stepAddressPlaceholder: 'Начните вводить адрес магазина...',
@@ -1121,6 +1150,25 @@
         document.getElementById('rescanView').style.display = 'block';
       }
 
+      function updatePhotoStatusPill() {
+        const dict = TRANSLATIONS[selectedLang] || TRANSLATIONS.en;
+        const pill = document.getElementById('photoStatusPill');
+        if (!pill) return;
+
+        if (photoPreviewState === 'loading') {
+          pill.className = 'photo-status-pill loading';
+          pill.innerHTML = '<span class="mini-spinner" aria-hidden="true"></span><span>' + escapeHtml(dict.photoLoadingPreview) + '</span>';
+          pill.style.display = 'inline-flex';
+        } else if (photoPreviewState === 'fallback') {
+          pill.className = 'photo-status-pill ready';
+          pill.textContent = '✅ ' + dict.photoReadyFallback;
+          pill.style.display = 'inline-flex';
+        } else {
+          pill.style.display = 'none';
+          pill.textContent = '';
+        }
+      }
+
       function updateDynamicLabels() {
         const dict = TRANSLATIONS[selectedLang];
         const name = document.getElementById('petName').value.trim() || '...';
@@ -1129,6 +1177,7 @@
 
         const hasPhoto = document.getElementById('photoFile').files.length > 0;
         document.getElementById('photoUploadText').textContent = hasPhoto ? dict.changePhotoBtn : dict.uploadPhotoBtn;
+        updatePhotoStatusPill();
       }
 
       function applyLanguage(langCode) {
@@ -1159,22 +1208,120 @@
         showStep(0);
       }
 
+      function revokePreviewObjectUrl() {
+        if (currentPreviewObjectUrl) {
+          URL.revokeObjectURL(currentPreviewObjectUrl);
+          currentPreviewObjectUrl = null;
+        }
+      }
+
+      function loadHeic2Any() {
+        if (typeof window.heic2any === 'function') {
+          return Promise.resolve(window.heic2any);
+        }
+        if (heic2anyLoadPromise) {
+          return heic2anyLoadPromise;
+        }
+
+        const loadScript = (src) => new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = src;
+          script.async = true;
+          script.onload = () => (typeof window.heic2any === 'function' ? resolve(window.heic2any) : reject(new Error('heic2any unavailable')));
+          script.onerror = () => reject(new Error('Failed to load ' + src));
+          document.head.appendChild(script);
+        });
+
+        heic2anyLoadPromise = loadScript('https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js')
+          .catch(() => loadScript('https://unpkg.com/heic2any@0.0.4/dist/heic2any.min.js'))
+          .catch((err) => {
+            heic2anyLoadPromise = null;
+            throw err;
+          });
+
+        return heic2anyLoadPromise;
+      }
+
+      async function convertHeifPreview(file, seq) {
+        const preview = document.getElementById('photoPreview');
+        photoPreviewState = 'loading';
+        updatePhotoStatusPill();
+
+        try {
+          const converter = await loadHeic2Any();
+          const converted = await converter({
+            blob: file,
+            toType: 'image/jpeg',
+            quality: 0.8
+          });
+          if (seq !== photoSelectionSeq) return;
+
+          const jpegBlob = Array.isArray(converted) ? converted[0] : converted;
+          revokePreviewObjectUrl();
+          currentPreviewObjectUrl = URL.createObjectURL(jpegBlob);
+
+          preview.onload = function() {
+            if (seq !== photoSelectionSeq) return;
+            photoPreviewState = 'loaded';
+            updatePhotoStatusPill();
+            preview.style.display = 'block';
+          };
+
+          preview.onerror = function() {
+            if (seq !== photoSelectionSeq) return;
+            preview.style.display = 'none';
+            photoPreviewState = 'fallback';
+            updatePhotoStatusPill();
+          };
+
+          preview.src = currentPreviewObjectUrl;
+        } catch (err) {
+          if (seq !== photoSelectionSeq) return;
+          preview.style.display = 'none';
+          photoPreviewState = 'fallback';
+          updatePhotoStatusPill();
+        }
+      }
+
       function handlePhotoSelect(event) {
         const fileInput = event.target;
         const preview = document.getElementById('photoPreview');
         const uploadBtn = document.getElementById('photoUploadBtn');
 
+        photoSelectionSeq++;
+        const seq = photoSelectionSeq;
+        revokePreviewObjectUrl();
+
         if (fileInput.files && fileInput.files[0]) {
-          const reader = new FileReader();
-          reader.onload = function(e) {
-            preview.src = e.target.result;
+          const file = fileInput.files[0];
+          uploadBtn.classList.add('has-photo');
+          preview.style.display = 'none';
+          photoPreviewState = 'loading';
+          updatePhotoStatusPill();
+
+          currentPreviewObjectUrl = URL.createObjectURL(file);
+
+          preview.onload = function() {
+            if (seq !== photoSelectionSeq) return;
+            photoPreviewState = 'loaded';
+            updatePhotoStatusPill();
             preview.style.display = 'block';
           };
-          reader.readAsDataURL(fileInput.files[0]);
-          uploadBtn.classList.add('has-photo');
+
+          preview.onerror = function() {
+            if (seq !== photoSelectionSeq) return;
+            preview.style.display = 'none';
+            convertHeifPreview(file, seq);
+          };
+
+          preview.src = currentPreviewObjectUrl;
         } else {
-          preview.src = '';
+          preview.onload = null;
+          preview.onerror = null;
+          preview.removeAttribute('src');
           preview.style.display = 'none';
+          photoPreviewState = 'none';
+          updatePhotoStatusPill();
           uploadBtn.classList.remove('has-photo');
         }
 
